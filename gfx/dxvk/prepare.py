@@ -231,7 +231,7 @@ replace(DF, "    if (!adapter->features().ext4444Formats.formatA4R4G4B4) {",
     if (!adapter->features().ext4444Formats.formatA4R4G4B4) {""", 1)
 
 DI = "src/d3d11/d3d11_initializer.cpp"
-replace(DI, '#include "d3d11_initializer.h"\n', '#include "d3d11_initializer.h"\n#include "hp_bcn.h"\n', 1)
+replace(DI, '#include "d3d11_initializer.h"\n', '#include "d3d11_initializer.h"\n#include <atomic>\n#include "hp_bcn.h"\n', 1)
 replace(DI, """              m_context->uploadImage(
                 image, subresourceLayers,
                 pInitialData[id].pSysMem,
@@ -246,6 +246,23 @@ replace(DI, """              m_context->uploadImage(
                 hpbcn::decodeSurface(hpKind, reinterpret_cast<const uint8_t*>(pInitialData[id].pSysMem),
                   hpRow, pInitialData[id].SysMemSlicePitch,
                   mipLevelExtent.width, mipLevelExtent.height, mipLevelExtent.depth, hpDec);
+                {
+                  static std::atomic<int> hpCnt{0};
+                  const int hpN = hpCnt++;
+                  if (hpN < 24 || hpN % 1000 == 0) {
+                    size_t hpIn = 0, hpOut = 0;
+                    const uint8_t* hpS = reinterpret_cast<const uint8_t*>(pInitialData[id].pSysMem);
+                    const size_t hpWb = (mipLevelExtent.width + 3) / 4, hpHb = (mipLevelExtent.height + 3) / 4;
+                    for (size_t hpY = 0; hpY < hpHb; hpY++)
+                      for (size_t hpX = 0; hpX < hpWb * hpBb; hpX++) hpIn += hpS[hpY * hpRow + hpX] != 0;
+                    for (uint8_t hpB : hpDec) hpOut += hpB != 0;
+                    Logger::warn(str::format("tm: BC upload #", hpN, " kind=", int(hpKind), " ", mipLevelExtent.width, "x",
+                      mipLevelExtent.height, " lvl=", level, " in_nonzero=", hpIn, "/", hpWb * hpHb * hpBb,
+                      " out_nonzero=", hpOut, "/", hpDec.size(), " first=", int(hpDec.empty() ? 0 : hpDec[0]), ",",
+                      int(hpDec.size() > 1 ? hpDec[1] : 0), ",", int(hpDec.size() > 2 ? hpDec[2] : 0), ",",
+                      int(hpDec.size() > 3 ? hpDec[3] : 0)));
+                  }
+                }
                 m_context->uploadImage(image, subresourceLayers, hpDec.data(),
                   mipLevelExtent.width * hpTb, mipLevelExtent.width * mipLevelExtent.height * hpTb);
               } else
