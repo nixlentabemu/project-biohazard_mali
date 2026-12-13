@@ -206,6 +206,81 @@ replace(D, '      if (!m.empty()) Logger::warn(str::format("tm: GPU lacks option
         '        if (!f.robustBufferAccess) r += " robustBufferAccess";\n'
         '        Logger::warn(str::format("tm: GPU lacks required features:", r.empty() ? " (none)" : r)); }')
 
+# ---- Mali / PowerVR: no BC texture compression -> decode BC1-BC7 on the CPU (gfx/hp_bcn.h) ----------------
+# BC DXGI formats are mapped to uncompressed Vulkan formats when the GPU lacks textureCompressionBC;
+# initial data and UpdateSubresource uploads are decoded on the fly. GPUs with BC are not affected.
+DF = "src/dxgi/dxgi_format.cpp"
+replace(DF, '#include <array>\n', '#include <array>\n#include "hp_bcn.h"\n', 1)
+replace(DF, "    if (!adapter->features().ext4444Formats.formatA4R4G4B4) {",
+        """    if (!adapter->features().core.features.textureCompressionBC) {
+      Logger::warn("tm: textureCompressionBC missing: BC textures are decoded on the CPU into uncompressed images");
+      for (auto& hpM : m_dxgiFormats) {
+        if (hpbcn::kind_of(hpM.FormatColor) != hpbcn::kNone)
+          hpM.FormatColor = hpbcn::decoded_format(hpM.FormatColor);
+      }
+      for (auto& hpFam : m_dxgiFamilies) {
+        DXGI_VK_FORMAT_FAMILY hpNew;
+        for (UINT hpI = 0; hpI < hpFam.FormatCount; hpI++) {
+          VkFormat hpF = hpFam.Formats[hpI];
+          hpNew.Add(hpbcn::kind_of(hpF) != hpbcn::kNone ? hpbcn::decoded_format(hpF) : hpF);
+        }
+        hpFam = hpNew;
+      }
+    }
+
+    if (!adapter->features().ext4444Formats.formatA4R4G4B4) {""", 1)
+
+DI = "src/d3d11/d3d11_initializer.cpp"
+replace(DI, '#include "d3d11_initializer.h"\n', '#include "d3d11_initializer.h"\n#include "hp_bcn.h"\n', 1)
+replace(DI, """              m_context->uploadImage(
+                image, subresourceLayers,
+                pInitialData[id].pSysMem,
+                pInitialData[id].SysMemPitch,
+                pInitialData[id].SysMemSlicePitch);""",
+"""              const auto hpKind = hpbcn::kind_of(packedFormat);
+              if (hpKind != hpbcn::kNone && image->info().format != packedFormat) {
+                const uint32_t hpBb = hpbcn::block_bytes(hpKind), hpTb = hpbcn::texel_bytes(hpKind);
+                const size_t hpRow = pInitialData[id].SysMemPitch ? pInitialData[id].SysMemPitch
+                                   : size_t((mipLevelExtent.width + 3) / 4) * hpBb;
+                std::vector<uint8_t> hpDec;
+                hpbcn::decodeSurface(hpKind, reinterpret_cast<const uint8_t*>(pInitialData[id].pSysMem),
+                  hpRow, pInitialData[id].SysMemSlicePitch,
+                  mipLevelExtent.width, mipLevelExtent.height, mipLevelExtent.depth, hpDec);
+                m_context->uploadImage(image, subresourceLayers, hpDec.data(),
+                  mipLevelExtent.width * hpTb, mipLevelExtent.width * mipLevelExtent.height * hpTb);
+              } else
+              m_context->uploadImage(
+                image, subresourceLayers,
+                pInitialData[id].pSysMem,
+                pInitialData[id].SysMemPitch,
+                pInitialData[id].SysMemSlicePitch);""", 1)
+replace(DI, "        if (formatInfo->flags.any(DxvkFormatFlag::BlockCompressed, DxvkFormatFlag::MultiPlane)) {",
+        "        if (imageFormatInfo(image->info().format)->flags.any(DxvkFormatFlag::BlockCompressed, DxvkFormatFlag::MultiPlane)) {", 1)
+
+DC = "src/d3d11/d3d11_context.cpp"
+replace(DC, '#include "d3d11_video.h"\n', '#include "d3d11_video.h"\n#include "hp_bcn.h"\n', 1)
+replace(DC, """      auto stagingSlice = AllocStagingBuffer(util::computeImageDataSize(packedFormat, extent));
+
+      util::packImageData(stagingSlice.mapPtr(0),
+        pSrcData, SrcRowPitch, SrcDepthPitch, 0, 0,""",
+"""      const auto hpKind = hpbcn::kind_of(packedFormat);
+      if (hpKind != hpbcn::kNone && dstTexture->GetMapMode() != D3D11_COMMON_TEXTURE_MAP_MODE_STAGING
+       && dstTexture->GetImage()->info().format != packedFormat) {
+        const size_t hpRow = SrcRowPitch ? SrcRowPitch : size_t((extent.width + 3) / 4) * hpbcn::block_bytes(hpKind);
+        std::vector<uint8_t> hpDec;
+        hpbcn::decodeSurface(hpKind, reinterpret_cast<const uint8_t*>(pSrcData), hpRow, SrcDepthPitch,
+          extent.width, extent.height, extent.depth, hpDec);
+        auto hpSlice = AllocStagingBuffer(hpDec.size());
+        std::memcpy(hpSlice.mapPtr(0), hpDec.data(), hpDec.size());
+        UpdateImage(dstTexture, &subresource, offset, extent, std::move(hpSlice));
+        return;
+      }
+
+      auto stagingSlice = AllocStagingBuffer(util::computeImageDataSize(packedFormat, extent));
+
+      util::packImageData(stagingSlice.mapPtr(0),
+        pSrcData, SrcRowPitch, SrcDepthPitch, 0, 0,""", 1)
+
 # ---- House Party: Win32 waitable objects through the recompiled runtime ---------------------
 # DXVK native has no Win32 events, so the frame latency waitable object (Unity's flip-model
 # swap chain asks for one) threw, and ID3D11DeviceContext3::Flush1 never signalled its event.
