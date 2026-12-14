@@ -76,6 +76,7 @@ int hp_rp_mode(void) {
     if (m < 0) {
         const char* e = std::getenv("HP_RP_MODE");
         m = (e && *e) ? std::atoi(e) : 0;
+        w64_log("[d3d11] HP_RP_TRACE consume pid=%d raw='%s' parsed=%d", (int)getpid(), e ? e : "(unset)", m);
         w64_log("[d3d11] render-target change: %s", m == 2 ? "flush" : m == 1 ? "barrier" : "DXVK default");
     }
     return m;
