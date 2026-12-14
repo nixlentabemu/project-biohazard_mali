@@ -124,21 +124,30 @@ struct Slot { int idx, kind; };
 
 // Is `self` (exactly) an object of interface T, and fn its method at one of the slots?
 template <class T> int probe(void* self, uint64_t fn, const Slot* slots, int n) {
-    IUnknown* u = static_cast<IUnknown*>(self);
+    // COM permits QueryInterface to return a different interface pointer (including a tear-off)
+    // for the same object. The old pointer-equality check silently rejected those valid results,
+    // so D3D11 context draw hooks and DXGI Present could fall through to generic dispatch.
     void** vt0 = *reinterpret_cast<void***>(self);
-    int cand = 0;       // only ask the object (QueryInterface) when fn sits in one of the slots
+    int cand = 0;
     for (int i = 0; i < n; i++)
         if (slots[i].idx >= 0 && reinterpret_cast<uint64_t>(vt0[slots[i].idx]) == fn) cand = 1;
     if (!cand) return 0;
+
     void* p = nullptr;
+    IUnknown* u = static_cast<IUnknown*>(self);
     if (FAILED(u->QueryInterface(__uuidof(T), &p)) || !p) return 0;
-    bool same = p == self;
+
+    // Validate the method against the queried interface's vtable, not pointer identity.
+    void** queried_vt = *reinterpret_cast<void***>(p);
+    int result = 0;
+    for (int i = 0; i < n; i++) {
+        if (slots[i].idx >= 0 && reinterpret_cast<uint64_t>(queried_vt[slots[i].idx]) == fn) {
+            result = slots[i].kind;
+            break;
+        }
+    }
     static_cast<IUnknown*>(p)->Release();
-    if (!same) return 0;
-    void** vt = *reinterpret_cast<void***>(self);
-    for (int i = 0; i < n; i++)
-        if (slots[i].idx >= 0 && reinterpret_cast<uint64_t>(vt[slots[i].idx]) == fn) return slots[i].kind;
-    return 0;
+    return result;
 }
 
 bool g_logged_slots = false;
