@@ -668,7 +668,11 @@ static void archive_prev_log(const char *userdir, const char *logp)
 
 __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
 {
+    const char *rp_before_property = getenv("HP_RP_MODE");
+    __android_log_print(ANDROID_LOG_INFO, "RE2Recomp", "HP_RP_TRACE SDL_main entry pid=%d value='%s'", getpid(), rp_before_property ? rp_before_property : "(unset)");
     env_from_property();
+    const char *rp_after_property = getenv("HP_RP_MODE");
+    __android_log_print(ANDROID_LOG_INFO, "RE2Recomp", "HP_RP_TRACE after debug property pid=%d value='%s'", getpid(), rp_after_property ? rp_after_property : "(unset)");
     snprintf(w64_gamedir, sizeof w64_gamedir, "%s", argc > 1 ? argv[1] : "/sdcard/Android/data/ch.plum.re7recomp/files/game");
     snprintf(w64_userdir, sizeof w64_userdir, "%s", argc > 2 ? argv[2] : "/sdcard/Android/data/ch.plum.re7recomp/files/user");
     mkdir(w64_userdir, 0777);
@@ -737,6 +741,7 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
 
     /* Dynamically load selected DXVK backend (1.9.2 or 2.6.9-gplall) with automatic fallback. */
     const char *dxvk_req = getenv("RE2_DXVK_BACKEND");
+    { const char *rp = getenv("HP_RP_MODE"); __android_log_print(ANDROID_LOG_INFO, "RE2Recomp", "HP_RP_TRACE before DXVK backend init pid=%d value='%s'", getpid(), rp ? rp : "(unset)"); }
     if (hp_dxvk_load_backend(dxvk_req, w64_userdir, re2GetVulkanInstanceProcAddr()) != 0) {
         w64_log("[android] FATAL: failed to load any DXVK backend");
         return 1;
