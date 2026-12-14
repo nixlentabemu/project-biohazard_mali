@@ -236,7 +236,21 @@ void getWindowSize(HWND window, uint32_t* w, uint32_t* h) {
 void resizeWindow(HWND window, DxvkWindowState*, uint32_t w, uint32_t h) {
     std::lock_guard<std::mutex> l(g_mu);
 #ifdef __ANDROID__
-    if (g_window && window && ANativeWindow_setBuffersGeometry(g_window, (int32_t)w, (int32_t)h, 0) == 0) { g_buf_w = w; g_buf_h = h; }
+    if (g_window && window) {
+        // First request the game's preferred backbuffer size. Some Android GPU/BLAST
+        // combinations reject a larger ANativeWindow buffer even though the SurfaceView
+        // itself is valid. Do not keep reporting the rejected dimensions to DXVK: reset
+        // to the compositor's native buffer size and let the swapchain use currentExtent.
+        int result = ANativeWindow_setBuffersGeometry(g_window, (int32_t)w, (int32_t)h, 0);
+        if (result == 0) {
+            g_buf_w = (uint32_t)ANativeWindow_getWidth(g_window);
+            g_buf_h = (uint32_t)ANativeWindow_getHeight(g_window);
+        } else {
+            ANativeWindow_setBuffersGeometry(g_window, 0, 0, 0);
+            g_buf_w = (uint32_t)ANativeWindow_getWidth(g_window);
+            g_buf_h = (uint32_t)ANativeWindow_getHeight(g_window);
+        }
+    }
 #else
     (void)window; (void)w; (void)h;
 #endif
