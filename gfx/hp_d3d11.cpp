@@ -12,6 +12,7 @@
 #include <ctime>
 #include <algorithm>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
