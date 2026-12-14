@@ -744,9 +744,12 @@ extern "C" int32_t hp_native_present(int kind, void* self, uint64_t fn, uint32_t
     if (sync_ovr == -2) {
         const char* e = getenv("HP_SYNC_INTERVAL");
 #ifdef __ANDROID__
-        /* Default to sync=0 on Android: our monotonic pace_frame_if_capped() paces 30/48/60 fps
-         * cleanly without FIFO VSync queuing 2-4 frames of controller latency. */
-        sync_ovr = (e && *e) ? atoi(e) : 0;
+        /* Use FIFO on Android by default. The Mali/BLAST SurfaceView path can starve when
+         * DXVK selects an unsynchronised present mode; the app's monotonic frame pacer still
+         * limits the game to its configured 30/48/60 fps. HP_SYNC_INTERVAL=0 remains an
+         * explicit opt-in to immediate/mailbox presentation for devices where it is stable. */
+        sync_ovr = (e && *e) ? atoi(e) : 1;
+        w64_log("[dxgi] Android present interval: %d (%s)", sync_ovr, sync_ovr ? "FIFO-synchronised" : "unsynchronised override");
 #else
         sync_ovr = (e && *e) ? atoi(e) : -1;
 #endif
