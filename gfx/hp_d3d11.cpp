@@ -459,6 +459,13 @@ extern "C" int hp_native_classify(void* self, uint64_t fn) {
         { vidx(&ID3D11DeviceContext::ClearDepthStencilView), NK_CLEAR_DSV },
         { vidx(&ID3D11DeviceContext::SetResourceMinLOD), NK_SET_MINLOD },
         { vidx(&ID3D11DeviceContext::GetResourceMinLOD), NK_GET_MINLOD },
+        // Draw/Map/UpdateSubresource are base ID3D11DeviceContext methods, not Context1 methods.
+        { vidx(&ID3D11DeviceContext::Map), NK_TR_MAP },
+        { vidx(&ID3D11DeviceContext::UpdateSubresource), NK_TR_UPD },
+        { vidx(&ID3D11DeviceContext::DrawIndexed), NK_TR_DI },
+        { vidx(&ID3D11DeviceContext::Draw), NK_TR_D },
+        { vidx(&ID3D11DeviceContext::DrawIndexedInstanced), NK_TR_DII },
+        { vidx(&ID3D11DeviceContext::DrawInstanced), NK_TR_DIN },
     };
     static const Slot adapter[] = {
         { vidx(&IDXGIAdapter::GetDesc), NK_DESC_FIRST + D_ADAPTER },
@@ -486,7 +493,16 @@ extern "C" int hp_native_classify(void* self, uint64_t fn) {
                 output[0].idx, output[1].idx);
     }
     int k;
-    if ((k = probe<ID3D11DeviceContext>(self, fn, ctx, 3))) return k;
+    if ((k = probe<ID3D11DeviceContext>(self, fn, ctx, 9))) {
+        if (k >= NK_TR_MAP && k <= NK_TR_DIN) {
+            static bool logged_base_trace_hooks;
+            if (!logged_base_trace_hooks) {
+                logged_base_trace_hooks = true;
+                w64_log("[trace] base ID3D11DeviceContext draw/map hooks active");
+            }
+        }
+        return k;
+    }
     if (getenv("HP_TEXLOG") || getenv("HP_RESLOG")) {
         static const Slot dev[] = {
             { vidx(&ID3D11Device::CreateTexture2D), NK_TEX2D }, { vidx(&ID3D11Device::CreateTexture1D), NK_TEX1D },
@@ -495,16 +511,12 @@ extern "C" int hp_native_classify(void* self, uint64_t fn) {
         if ((k = probe<ID3D11Device>(self, fn, dev, 4))) return k;
     }
     if (trace_on()) {
-        static const Slot tr[] = {
-            { vidx(&ID3D11DeviceContext::Map), NK_TR_MAP },
-            { vidx(&ID3D11DeviceContext::UpdateSubresource), NK_TR_UPD },
+        // Only the additional method belongs to ID3D11DeviceContext1. The base draw methods
+        // are classified above against ID3D11DeviceContext.
+        static const Slot tr1[] = {
             { vidx(&ID3D11DeviceContext1::UpdateSubresource1), NK_TR_UPD1 },
-            { vidx(&ID3D11DeviceContext::DrawIndexed), NK_TR_DI },
-            { vidx(&ID3D11DeviceContext::Draw), NK_TR_D },
-            { vidx(&ID3D11DeviceContext::DrawIndexedInstanced), NK_TR_DII },
-            { vidx(&ID3D11DeviceContext::DrawInstanced), NK_TR_DIN },
         };
-        if ((k = probe<ID3D11DeviceContext1>(self, fn, tr, 7))) return k;
+        if ((k = probe<ID3D11DeviceContext1>(self, fn, tr1, 1))) return k;
     }
     if ((k = probe<IDXGIAdapter4>(self, fn, adapter, 4))) return k;
     if ((k = probe<IDXGIAdapter1>(self, fn, adapter, 2))) return k;
