@@ -124,21 +124,28 @@ struct Slot { int idx, kind; };
 
 // Is `self` (exactly) an object of interface T, and fn its method at one of the slots?
 template <class T> int probe(void* self, uint64_t fn, const Slot* slots, int n) {
-    IUnknown* u = static_cast<IUnknown*>(self);
+    // COM permits QueryInterface to return a different interface pointer (including a tear-off)
+    // for the same object. The old pointer-equality check silently rejected those valid results,
+    // so D3D11 context draw hooks and DXGI Present could fall through to generic dispatch.
     void** vt0 = *reinterpret_cast<void***>(self);
-    int cand = 0;       // only ask the object (QueryInterface) when fn sits in one of the slots
-    for (int i = 0; i < n; i++)
-        if (slots[i].idx >= 0 && reinterpret_cast<uint64_t>(vt0[slots[i].idx]) == fn) cand = 1;
-    if (!cand) return 0;
+    int candidate_kind = 0;
+    for (int i = 0; i < n; i++) {
+        if (slots[i].idx >= 0 && reinterpret_cast<uint64_t>(vt0[slots[i].idx]) == fn) {
+            candidate_kind = slots[i].kind;
+            break;
+        }
+    }
+    if (!candidate_kind) return 0;
+
     void* p = nullptr;
+    IUnknown* u = static_cast<IUnknown*>(self);
     if (FAILED(u->QueryInterface(__uuidof(T), &p)) || !p) return 0;
-    bool same = p == self;
+
+    // QueryInterface success proves this COM object supports T. Do not compare the
+    // queried interface's method address: tear-off interfaces may use distinct thunks
+    // even though the incoming call belongs to the matching slot on the original vtable.
     static_cast<IUnknown*>(p)->Release();
-    if (!same) return 0;
-    void** vt = *reinterpret_cast<void***>(self);
-    for (int i = 0; i < n; i++)
-        if (slots[i].idx >= 0 && reinterpret_cast<uint64_t>(vt[slots[i].idx]) == fn) return slots[i].kind;
-    return 0;
+    return candidate_kind;
 }
 
 bool g_logged_slots = false;
@@ -744,9 +751,12 @@ extern "C" int32_t hp_native_present(int kind, void* self, uint64_t fn, uint32_t
     if (sync_ovr == -2) {
         const char* e = getenv("HP_SYNC_INTERVAL");
 #ifdef __ANDROID__
-        /* Default to sync=0 on Android: our monotonic pace_frame_if_capped() paces 30/48/60 fps
-         * cleanly without FIFO VSync queuing 2-4 frames of controller latency. */
-        sync_ovr = (e && *e) ? atoi(e) : 0;
+        /* Use FIFO on Android by default. The Mali/BLAST SurfaceView path can starve when
+         * DXVK selects an unsynchronised present mode; the app's monotonic frame pacer still
+         * limits the game to its configured 30/48/60 fps. HP_SYNC_INTERVAL=0 remains an
+         * explicit opt-in to immediate/mailbox presentation for devices where it is stable. */
+        sync_ovr = (e && *e) ? atoi(e) : 1;
+        w64_log("[dxgi] Android present interval: %d (%s)", sync_ovr, sync_ovr ? "FIFO-synchronised" : "unsynchronised override");
 #else
         sync_ovr = (e && *e) ? atoi(e) : -1;
 #endif

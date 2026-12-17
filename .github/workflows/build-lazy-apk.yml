@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - 'test/mali-rp-barrier'
+      - 'integrate/mali-feature-probe'
     tags:
       - 'v*'
   workflow_dispatch:

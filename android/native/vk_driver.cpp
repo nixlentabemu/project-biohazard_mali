@@ -97,6 +97,7 @@ static std::string querySystemVulkanGpu(uint32_t* outVendorId, uint32_t* outApiV
             if (createInst(&ici, nullptr, &inst) == VK_SUCCESS && inst) {
                 auto enumDevs = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(gipa(inst, "vkEnumeratePhysicalDevices"));
                 auto getProps = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(gipa(inst, "vkGetPhysicalDeviceProperties"));
+                auto getFeatures = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(gipa(inst, "vkGetPhysicalDeviceFeatures"));
                 auto destroyInst = reinterpret_cast<PFN_vkDestroyInstance>(gipa(inst, "vkDestroyInstance"));
                 uint32_t count = 1;
                 VkPhysicalDevice dev = VK_NULL_HANDLE;
@@ -106,6 +107,44 @@ static std::string querySystemVulkanGpu(uint32_t* outVendorId, uint32_t* outApiV
                     if (outVendorId) *outVendorId = props.vendorID;
                     if (outApiVersion) *outApiVersion = props.apiVersion;
                     name = props.deviceName;
+
+                    // Record the real system-driver capability gaps before DXVK applies its
+                    // compatibility policy. Never advertise these bits as supported here:
+                    // shader rewrites must provide the corresponding emulation first.
+                    if (getFeatures) {
+                        VkPhysicalDeviceFeatures f{};
+                        getFeatures(dev, &f);
+                        struct FeatureFlag { const char* name; VkBool32 supported; };
+                        const FeatureFlag flags[] = {
+                            {"textureCompressionBC", f.textureCompressionBC},
+                            {"shaderClipDistance", f.shaderClipDistance},
+                            {"shaderCullDistance", f.shaderCullDistance},
+                            {"fillModeNonSolid", f.fillModeNonSolid},
+                            {"logicOp", f.logicOp},
+                            {"multiViewport", f.multiViewport},
+                            {"dualSrcBlend", f.dualSrcBlend},
+                            {"vertexPipelineStoresAndAtomics", f.vertexPipelineStoresAndAtomics},
+                            {"variableMultisampleRate", f.variableMultisampleRate},
+                            {"geometryShader", f.geometryShader},
+                            {"tessellationShader", f.tessellationShader},
+                            {"sampleRateShading", f.sampleRateShading}
+                        };
+                        char missing[512] = {};
+                        size_t used = 0;
+                        for (const auto& flag : flags) {
+                            if (!flag.supported) {
+                                int n = std::snprintf(missing + used, sizeof(missing) - used,
+                                    "%s%s", used ? ", " : "", flag.name);
+                                if (n > 0) used += static_cast<size_t>(n) < sizeof(missing) - used
+                                    ? static_cast<size_t>(n) : sizeof(missing) - used;
+                            }
+                        }
+                        __android_log_print(ANDROID_LOG_INFO, "RE2Recomp",
+                            "System Vulkan GPU='%s' vendor=0x%04x api=%u.%u.%u; unsupported features: %s",
+                            props.deviceName, props.vendorID,
+                            VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
+                            VK_VERSION_PATCH(props.apiVersion), used ? missing : "(none)");
+                    }
                 }
                 if (destroyInst) destroyInst(inst, nullptr);
             }
